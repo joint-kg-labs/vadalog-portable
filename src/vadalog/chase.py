@@ -599,11 +599,11 @@ def _explain_binding(rule, bindings):
 
 class Options:
     __slots__ = ("max_facts", "max_rounds", "timeout", "seed", "allow_unstratified",
-                 "strict", "stats", "no_iso_check")
+                 "strict", "stats", "no_iso_check", "hje")
 
     def __init__(self, max_facts=5_000_000, max_rounds=0, timeout=0.0, seed=0,
                  allow_unstratified=False, strict=False, stats=False,
-                 no_iso_check=False):
+                 no_iso_check=False, hje=True):
         self.max_facts = max_facts
         self.max_rounds = max_rounds
         self.timeout = timeout
@@ -616,3 +616,6 @@ class Options:
         # meant to be bounded by `max_rounds` or `timeout`; reaching either
         # stops it gracefully, with what was derived so far (`Chase.truncated`).
         self.no_iso_check = no_iso_check
+        # Rewrite harmful joins away before the chase (hje.py) when the
+        # isomorphism check could otherwise lose answers.
+        self.hje = hje

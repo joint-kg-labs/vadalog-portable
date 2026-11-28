@@ -200,6 +200,8 @@ class Runner:
         self.bindings = None
         self.info = None
         self.chase = None
+        self.source_program = program     # before harmful join elimination
+        self.hje_report = None
 
     def prepare(self):
         reset_nulls()
@@ -212,7 +214,34 @@ class Runner:
         self.bindings.warnings.extend(self.info.warnings)
         self._check_input_output_usage()
         self._check_parameters()
+        options = self.options
+        if options.hje and not options.no_iso_check and self.info.iso_at_risk:
+            self.eliminate_harmful_joins()
         return self.info
+
+    def eliminate_harmful_joins(self):
+        """Rewrite the harmful joins away (hje.py) and analyse the result.
+
+        `run` does this by itself when the isomorphism check could lose
+        answers; `explain --hje` calls it on any program with harmful joins.
+        """
+        from . import hje
+        if self.info is None:
+            self.prepare()
+        if self.hje_report is not None or not self.info.harmful_joins:
+            return self.hje_report
+        rewritten, report = hje.rewrite(
+            self.program, self.info, self.bindings.libraries,
+            inputs=self.bindings.inputs, outputs=self.bindings.outputs,
+            stratified=not self.options.allow_unstratified)
+        self.hje_report = report
+        if rewritten is not None:
+            self.program = rewritten
+            self.info = ana.analyse(rewritten, self.bindings.libraries,
+                                    inputs=self.bindings.inputs,
+                                    outputs=self.bindings.outputs,
+                                    stratified=not self.options.allow_unstratified)
+        return report
 
     def _order_sensitive(self):
         """True when the program picks output rows by the order they were derived.
@@ -291,15 +320,50 @@ class Runner:
         joins = self.info.harmful_joins
         if not (joins and self.info.iso_at_risk):
             return []
+        messages = self._harmful_join_messages(joins)
         if options.strict:
             first = joins[0].rule
             raise StaticError(
                 "the program has harmful joins (--strict):\n  "
-                + "\n  ".join(j.describe() for j in joins)
+                + "\n  ".join(messages)
                 + "\nrun without --strict to evaluate it anyway, or with "
                   "--no-iso-check and --max-rounds for a bounded chase",
                 line=first.line, source=first.source)
-        return [j.describe() for j in joins]
+        return messages
+
+    def _harmful_join_messages(self, joins):
+        """One message per harmful join the user wrote and the rewriting kept,
+        and one per rule of the user's whose rewriting kept some joins."""
+        report = self.hje_report
+        if report is None:
+            return [j.describe() for j in joins]
+        why = {}
+        for _text, reason, origin in report.skipped:
+            why.setdefault(origin, reason)
+        own = {id(r) for r in self.source_program.rules}
+        originals = {(r.source, r.line): r for r in self.source_program.rules}
+        messages, partial = [], {}
+        for j in joins:
+            origin = (j.rule.source, j.rule.line)
+            if id(j.rule) in own:
+                reason = why.get(origin)
+                text = j.describe()
+                messages.append(text if reason is None else
+                                "%s; harmful join elimination left the rule unchanged: %s"
+                                % (text, reason))
+            else:
+                partial.setdefault(origin, []).append(j)
+        for origin, left in partial.items():
+            rule = originals.get(origin)
+            shown = repr(rule)[:-1] if rule is not None else "(rewritten rule)"
+            reason = why.get(origin)
+            messages.append(
+                "harmful join elimination removed only part of the harmful joins of "
+                "rule %s: %d remain in the rules it wrote%s, and isomorphism-based "
+                "termination may lose answers (line %s; see `vadalog explain --hje`)"
+                % (shown, len(left), " (%s)" % reason if reason else "",
+                   origin[1] if origin[1] else "?"))
+        return messages
 
     def _load_facts(self):
         for name, values, _line, _source, _anns in self.program.facts:
@@ -347,6 +411,8 @@ def describe_check(program, runner, info):
                             if info.harmful_joins else "(none)"),
     ]
     lines.extend("  " + j.describe() for j in info.harmful_joins)
+    if info.harmful_joins and info.iso_at_risk:
+        lines.append("  (run rewrites them away first: see `vadalog explain --hje`)")
     if info.harmful_joins and not info.iso_at_risk:
         lines.append("  (no recursive predicate can hold a null, so the isomorphism "
                      "check never suppresses a fact: no answer is lost)")
@@ -379,6 +445,35 @@ def describe_explain(info):
         for rule in info.constraints:
             lines.append("  %r" % rule)
     return "\n".join(lines) or "(no rules)"
+
+
+def describe_hje(runner):
+    """The text `vadalog explain --hje` prints: the program after harmful join
+    elimination, as Vadalog source, with what was replaced."""
+    report = runner.eliminate_harmful_joins()
+    lines = []
+    if report is None:
+        lines.append("% no harmful joins: the program is unchanged")
+    else:
+        lines.append("%% harmful join elimination: %d rule(s) rewritten, %d recognised, "
+                     "%d left unchanged" % (len(report.replaced), len(report.recognised),
+                                            len(report.skipped)))
+        for rule, new in report.replaced:
+            lines.append("%% rewritten: %s" % rule)
+        for rule, into in report.recognised:
+            lines.append("%% recognised: %s  (isomorphic to %s)" % (rule, into))
+        for rule, why, _origin in report.skipped:
+            lines.append("%% unchanged: %s  (%s)" % (rule, why))
+        remaining = runner.info.harmful_joins
+        if remaining:
+            lines.append("%% still harmful: %d join(s)" % len(remaining))
+            lines.extend("%%   %s" % j.describe() for j in remaining)
+    program = runner.program
+    if program is not runner.source_program:
+        added = program.annotations[len(runner.source_program.annotations):]
+        lines.extend(repr(a) for a in added)
+    lines.extend(repr(rule) for rule in program.rules)
+    return "\n".join(lines)
 
 
 def run_file(path, options=None, csv_dir=None, out_dir=None, params=None):

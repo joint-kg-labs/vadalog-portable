@@ -44,7 +44,7 @@ path(X,Z) :- edge(X,Y), path(Y,Z).
 
 
 def prepared(text):
-    runner = Runner(load_text(text), Options(), base_dir=PROGRAMS)
+    runner = Runner(load_text(text), Options(hje=False), base_dir=PROGRAMS)
     return runner.prepare()
 
 
@@ -159,7 +159,7 @@ def test_a_join_without_recursion_is_not_at_risk():
 
 def test_functions_on_rule_lists():
     program = load_text(EXAMPLE_1)
-    prepared_info = Runner(program, Options(), base_dir=PROGRAMS).prepare()
+    prepared_info = Runner(program, Options(hje=False), base_dir=PROGRAMS).prepare()
     affected = affected_positions(program.rules)
     assert affected == prepared_info.affected
     assert [j.var for j in harmful_joins(program.rules)] == ["G"]
@@ -203,14 +203,14 @@ def test_check_strict(tmp_path, capsys):
 
 def test_run_warns_on_harmful_joins(tmp_path, capsys):
     path = write(tmp_path, "e1.vada", EXAMPLE_1)
-    assert main(["run", path]) == 0
+    assert main(["run", "--no-hje", path]) == 0
     err = capsys.readouterr().err
     assert "warning: harmful join on G in rule q(X)" in err
 
 
 def test_run_strict_refuses_harmful_joins(tmp_path, capsys):
     path = write(tmp_path, "e2.vada", EXAMPLE_2)
-    assert main(["run", "--strict", path]) == 1
+    assert main(["run", "--strict", "--no-hje", path]) == 1
     err = capsys.readouterr().err
     assert "harmful join on Y in rule ans(X)" in err
     assert "--strict" in err
@@ -235,7 +235,7 @@ def test_no_warning_when_nothing_can_be_suppressed(tmp_path, capsys):
 
 def test_strict_is_a_static_error():
     with pytest.raises(StaticError):
-        run(EXAMPLE_1, strict=True)
+        run(EXAMPLE_1, strict=True, hje=False)
 
 
 # -- the bounded reference chase --------------------------------------------- #
@@ -252,7 +252,7 @@ def test_no_iso_check_finds_every_answer(text, pred, expected):
 
 
 def test_no_iso_check_keeps_isomorphic_copies():
-    with_check = run(EXAMPLE_1)
+    with_check = run(EXAMPLE_1, hje=False)
     without = run(EXAMPLE_1, no_iso_check=True, max_rounds=6)
     assert with_check.stats["suppressed"] > 0
     assert without.stats["suppressed"] == 0
@@ -272,7 +272,7 @@ def test_no_iso_check_without_a_bound_warns(tmp_path, capsys):
 
 def test_max_rounds_is_still_an_error_with_the_check(tmp_path, capsys):
     path = write(tmp_path, "e1.vada", EXAMPLE_1)
-    assert main(["run", "--max-rounds", "2", path]) == 3
+    assert main(["run", "--max-rounds", "2", "--no-hje", path]) == 3
 
 
 def test_bounded_chase_cli(tmp_path, capsys):
