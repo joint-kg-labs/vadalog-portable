@@ -251,11 +251,17 @@ class Runner:
         result = Result()
         result.warnings.extend(self.bindings.warnings)
 
+        result.warnings.extend(self._termination_warnings())
+
         self.chase = Chase(self.program, self.info, self.bindings.libraries,
                            self.options, reorder=not self._order_sensitive())
         self._load_facts()
         self._load_inputs()
         self.chase.run()
+        if self.chase.truncated:
+            result.warnings.append(
+                "%s: the chase was cut short, so the output holds only the facts "
+                "derived so far" % self.chase.truncated)
 
         for pred in self.bindings.outputs:
             rel = self.chase.instance.rels.get(pred)
@@ -268,6 +274,32 @@ class Runner:
         self._write_outputs(result)
         result.stats = dict(self.chase.stats)
         return result
+
+    def _termination_warnings(self):
+        """What the termination strategy means for this program (sec. 7.4).
+
+        A harmful join makes the isomorphism check incomplete: it is reported,
+        or with `strict` refused.  With the check switched off the chase may not
+        terminate, which is worth saying when nothing bounds it.
+        """
+        options = self.options
+        if options.no_iso_check:
+            if not (options.max_rounds or options.timeout):
+                return ["the isomorphism check is off and neither --max-rounds nor "
+                        "--timeout is set: the chase may not terminate"]
+            return []
+        joins = self.info.harmful_joins
+        if not (joins and self.info.iso_at_risk):
+            return []
+        if options.strict:
+            first = joins[0].rule
+            raise StaticError(
+                "the program has harmful joins (--strict):\n  "
+                + "\n  ".join(j.describe() for j in joins)
+                + "\nrun without --strict to evaluate it anyway, or with "
+                  "--no-iso-check and --max-rounds for a bounded chase",
+                line=first.line, source=first.source)
+        return [j.describe() for j in joins]
 
     def _load_facts(self):
         for name, values, _line, _source, _anns in self.program.facts:
@@ -311,7 +343,13 @@ def describe_check(program, runner, info):
         "strata:     %d" % len(info.strata),
         "recursive:  %s" % (", ".join(sorted(info.recursive)) or "(none)"),
         "outputs:    %s" % (", ".join(runner.bindings.outputs) or "(none)"),
+        "harmful:    %s" % (("%d join(s)" % len(info.harmful_joins))
+                            if info.harmful_joins else "(none)"),
     ]
+    lines.extend("  " + j.describe() for j in info.harmful_joins)
+    if info.harmful_joins and not info.iso_at_risk:
+        lines.append("  (no recursive predicate can hold a null, so the isomorphism "
+                     "check never suppresses a fact: no answer is lost)")
     report = program.parameters
     if report is not None and report.names():
         lines.append("parameters:")

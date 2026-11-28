@@ -309,6 +309,8 @@ Useful flags for `run`:
 | `--format facts\|csv\|json` | output shape (default `facts`) |
 | `--max-facts N` | abort past `N` facts (default 5,000,000) |
 | `--max-rounds N`, `--timeout S` | other guards |
+| `--strict` | refuse a program whose harmful joins may lose answers |
+| `--no-iso-check` | keep isomorphic copies of facts: a reference chase, bounded by `--max-rounds` or `--timeout`, that stops with what it has derived |
 | `--allow-unstratified` | evaluate a non-stratifiable program anyway |
 | `--stats` | print activation and round counts |
 | `-p NAME=VALUE`, `-s NAME=TEXT`, `--params FILE` | values for `${NAME}` placeholders (below); also on `check` and `explain` |
@@ -450,8 +452,11 @@ rewriting (harmful-join elimination).
 The two behaviours most likely to surprise:
 
 1. **Termination** rests on the global isomorphism check plus a fact budget, not
-   on a static wardedness guarantee. A program that leans on harmful-join
-   elimination may hit `--max-facts` here.
+   on a static wardedness guarantee. The check is complete only without
+   *harmful joins* (a join on a variable that can only hold labelled nulls):
+   `check` lists them, `run` warns when they can lose answers and `--strict`
+   refuses the program, and `--no-iso-check --max-rounds N` gives a bounded
+   chase without the check to compare against.
 2. **Non-stratifiable programs are rejected** by default rather than evaluated in
    an order-dependent way. `--allow-unstratified` evaluates them anyway.
 
