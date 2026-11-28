@@ -19,6 +19,12 @@ BUILDER = os.path.join(ROOT, "tools", "build_pyz.py")
 
 PROGRAM = 'edge(1,2).\npath(X,Y) :- edge(X,Y).\n@output("path").\n'
 
+# The interpreter the archive is built and run with, without `site`: nothing
+# installed in it can stand in for what the archive should carry.  An editable
+# install of the package, for one, maps `vadalog.examples` onto the checkout,
+# and a build made without the examples would then find them all the same.
+PYTHON = [sys.executable, "-S"]
+
 
 def _build(out, *extra):
     """Build the archive, and say why if it will not build.
@@ -27,7 +33,7 @@ def _build(out, *extra):
     command line and whose stderr nobody ever sees, which is how a one-line
     failure in the builder turns into six identical walls of traceback.
     """
-    done = subprocess.run([sys.executable, BUILDER, "-o", out] + list(extra),
+    done = subprocess.run(PYTHON + [BUILDER, "-o", out] + list(extra),
                           capture_output=True, text=True)
     if done.returncode != 0:
         pytest.fail("build_pyz exited %d\n%s%s"
@@ -43,7 +49,7 @@ def pyz(tmp_path_factory):
 
 
 def _run(*argv, **kwargs):
-    return subprocess.run([sys.executable] + list(argv), capture_output=True,
+    return subprocess.run(PYTHON + list(argv), capture_output=True,
                           text=True, **kwargs)
 
 
