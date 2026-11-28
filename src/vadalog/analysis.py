@@ -468,7 +468,9 @@ def stratify_flat(program, info):
 # a Skolem term (`Z = #f(X)`) is a source of nulls just like an existential
 # one, and a variable assigned from a null-carrying variable (`Y = X`,
 # `Y = coalesce(X, Z)`) carries the nulls on.  Negated atoms bind nothing and
-# so take no part in the definitions.
+# so take no part in the definitions.  A variable the rule tests to be a
+# constant (`D = n:isnull(X), D != #T`, the `Dom(X)` of the warded rewriting,
+# written by hje.py) carries no null, whatever its positions.
 
 _NULL_PASSING_CALLS = {"ifnull", "coalesce"}
 
@@ -516,7 +518,24 @@ def null_carrying_vars(rule, affected):
     for cond in rule.assignments:              # topologically ordered
         if _expression_may_be_null(cond.expr, carrying):
             carrying.add(cond.var)
+    if rule.assignments:
+        carrying -= dom_guarded(rule)
     return carrying
+
+
+def dom_guarded(rule):
+    """Variables `rule` requires to be constants: `D = n:isnull(X), D != #T`."""
+    flags = {}
+    for cond in rule.assignments:
+        e = cond.expr
+        if e.__class__ is ECall and e.name.rpartition(":")[2] == "isnull" \
+                and len(e.args) == 1 and e.args[0].__class__ is EVar:
+            flags[cond.var] = e.args[0].name
+    if not flags:
+        return set()
+    return {flags[c.var] for c in rule.filters
+            if c.var in flags and c.op in ("!=", "<>")
+            and c.expr.__class__ is EConst and c.expr.value is True}
 
 
 def _expression_may_be_null(expr, carrying):
@@ -535,7 +554,10 @@ def harmful_variables(rule, affected):
         for pos, term in enumerate(atom.terms):
             if isinstance(term, Var):
                 places.setdefault(term.name, []).append((atom.name, pos))
-    return {v for v, ps in places.items() if all(p in affected for p in ps)}
+    harmful = {v for v, ps in places.items() if all(p in affected for p in ps)}
+    if harmful and rule.assignments:
+        harmful -= dom_guarded(rule)
+    return harmful
 
 
 def affected_positions(rules):

@@ -9,7 +9,8 @@ from . import __version__
 from .chase import Options
 from .errors import DataSourceError, VadalogError
 from .params import load_json, parse_assignment, parse_string_assignment
-from .program import Runner, describe_check, describe_explain, load_program
+from .program import (Runner, describe_check, describe_explain, describe_hje,
+                      load_program)
 from .values import format_fact, is_null, to_string
 
 
@@ -52,6 +53,8 @@ def build_parser():
     run.add_argument("--no-iso-check", action="store_true",
                      help="keep isomorphic copies of facts: a reference chase that "
                           "may not terminate; bound it with --max-rounds or --timeout")
+    run.add_argument("--no-hje", action="store_true",
+                     help="do not rewrite harmful joins away before the chase")
     run.add_argument("--stats", action="store_true")
     run.add_argument("-v", "--verbose", action="store_true")
     _add_param_options(run)
@@ -64,6 +67,8 @@ def build_parser():
 
     explain = sub.add_parser("explain", help="show the normalised program")
     explain.add_argument("program")
+    explain.add_argument("--hje", action="store_true",
+                         help="print the program after harmful join elimination")
     _add_param_options(explain)
 
     ex = sub.add_parser("examples",
@@ -111,7 +116,7 @@ def _options(args):
                    timeout=args.timeout, seed=args.seed,
                    allow_unstratified=args.allow_unstratified,
                    strict=args.strict, stats=args.stats,
-                   no_iso_check=args.no_iso_check)
+                   no_iso_check=args.no_iso_check, hje=not args.no_hje)
 
 
 def _params(args):
@@ -270,7 +275,7 @@ def _load_ui_server():
 
 def _check(args):
     program = load_program(args.program, params=_params(args), lenient=True)
-    runner = Runner(program, Options(strict=args.strict))
+    runner = Runner(program, Options(strict=args.strict, hje=False))
     info = runner.prepare()
     for warning in runner.bindings.warnings:
         print("warning: %s" % warning, file=sys.stderr)
@@ -284,8 +289,12 @@ def _check(args):
 
 def _explain(args):
     program = load_program(args.program, params=_params(args))
-    runner = Runner(program, Options())
-    print(describe_explain(runner.prepare()))
+    runner = Runner(program, Options(hje=False))
+    info = runner.prepare()
+    if args.hje:
+        print(describe_hje(runner))
+    else:
+        print(describe_explain(info))
     return 0
 
 
