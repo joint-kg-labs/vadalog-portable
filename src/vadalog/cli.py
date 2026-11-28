@@ -9,7 +9,8 @@ from . import __version__
 from .chase import Options
 from .errors import DataSourceError, VadalogError
 from .params import load_json, parse_assignment, parse_string_assignment
-from .program import Runner, describe_check, describe_explain, load_program
+from .program import (Runner, describe_check, describe_explain, describe_hje,
+                      load_program)
 from .values import format_fact, is_null, to_string
 
 
@@ -47,18 +48,27 @@ def build_parser():
     run.add_argument("--timeout", type=float, default=0.0)
     run.add_argument("--seed", type=int, default=0)
     run.add_argument("--allow-unstratified", action="store_true")
-    run.add_argument("--strict", action="store_true")
+    run.add_argument("--strict", action="store_true",
+                     help="refuse a program with harmful joins instead of warning")
+    run.add_argument("--no-iso-check", action="store_true",
+                     help="keep isomorphic copies of facts: a reference chase that "
+                          "may not terminate; bound it with --max-rounds or --timeout")
+    run.add_argument("--no-hje", action="store_true",
+                     help="do not rewrite harmful joins away before the chase")
     run.add_argument("--stats", action="store_true")
     run.add_argument("-v", "--verbose", action="store_true")
     _add_param_options(run)
 
     check = sub.add_parser("check", help="parse and analyse without evaluating")
     check.add_argument("program")
-    check.add_argument("--strict", action="store_true")
+    check.add_argument("--strict", action="store_true",
+                       help="exit with an error when the program has harmful joins")
     _add_param_options(check)
 
     explain = sub.add_parser("explain", help="show the normalised program")
     explain.add_argument("program")
+    explain.add_argument("--hje", action="store_true",
+                         help="print the program after harmful join elimination")
     _add_param_options(explain)
 
     ex = sub.add_parser("examples",
@@ -105,7 +115,8 @@ def _options(args):
     return Options(max_facts=args.max_facts, max_rounds=args.max_rounds,
                    timeout=args.timeout, seed=args.seed,
                    allow_unstratified=args.allow_unstratified,
-                   strict=args.strict, stats=args.stats)
+                   strict=args.strict, stats=args.stats,
+                   no_iso_check=args.no_iso_check, hje=not args.no_hje)
 
 
 def _params(args):
@@ -264,18 +275,26 @@ def _load_ui_server():
 
 def _check(args):
     program = load_program(args.program, params=_params(args), lenient=True)
-    runner = Runner(program, Options(strict=args.strict))
+    runner = Runner(program, Options(strict=args.strict, hje=False))
     info = runner.prepare()
     for warning in runner.bindings.warnings:
         print("warning: %s" % warning, file=sys.stderr)
     print(describe_check(program, runner, info))
+    if args.strict and info.harmful_joins and info.iso_at_risk:
+        print("error: the program has %d harmful join(s) (--strict)"
+              % len(info.harmful_joins), file=sys.stderr)
+        return 1
     return 0
 
 
 def _explain(args):
     program = load_program(args.program, params=_params(args))
-    runner = Runner(program, Options())
-    print(describe_explain(runner.prepare()))
+    runner = Runner(program, Options(hje=False))
+    info = runner.prepare()
+    if args.hje:
+        print(describe_hje(runner))
+    else:
+        print(describe_explain(info))
     return 0
 
 

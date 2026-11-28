@@ -184,6 +184,8 @@ class Chase:
         self.groups = None           # constraints sharing one join
         self.stats = {"rounds": 0, "activations": 0, "facts": 0, "suppressed": 0}
         self._deadline = None
+        self._iso = not self.options.no_iso_check
+        self.truncated = None        # why a bounded chase stopped early, if it did
 
     # -- setup ------------------------------------------------------------- #
 
@@ -204,8 +206,11 @@ class Chase:
     def run(self):
         if self.options.timeout:
             self._deadline = time.monotonic() + self.options.timeout
-        for stratum in self.info.strata:
-            self._run_stratum(stratum)
+        try:
+            for stratum in self.info.strata:
+                self._run_stratum(stratum)
+        except _Bounded as stop:
+            self.truncated = str(stop)
         self.stats["facts"] = self.instance.total()
         return self.instance
 
@@ -255,7 +260,7 @@ class Chase:
 
     def _emit(self, name, tup):
         tup = self.equalities.resolve_tuple(tup)
-        if self.instance.add(name, tup, name in self.info.recursive):
+        if self.instance.add(name, tup, self._iso and name in self.info.recursive):
             if self.options.max_facts and self.instance.total() > self.options.max_facts:
                 raise ResourceExceeded(
                     "the instance exceeded %d facts; raise --max-facts if the "
@@ -266,11 +271,15 @@ class Chase:
         return False
 
     def _check_guards(self):
+        # Without the isomorphism check the rounds and the clock are the bound
+        # the caller chose for the chase, not a resource ceiling: reaching them
+        # ends the chase with what it has derived instead of failing.
+        error = ResourceExceeded if self._iso else _Bounded
         if self.options.max_rounds and self.stats["rounds"] >= self.options.max_rounds:
-            raise ResourceExceeded("stopped after %d chase rounds (--max-rounds)"
-                                   % self.options.max_rounds)
+            raise error("stopped after %d chase rounds (--max-rounds)"
+                        % self.options.max_rounds)
         if self._deadline is not None and time.monotonic() > self._deadline:
-            raise ResourceExceeded("stopped after %.1fs (--timeout)" % self.options.timeout)
+            raise error("stopped after %.1fs (--timeout)" % self.options.timeout)
 
     # -- rule application ----------------------------------------------------- #
 
@@ -551,7 +560,7 @@ class Chase:
             changed = True
             carried = [self.equalities.resolve_tuple(t) for t in rel.delta]
             rel.reset()
-            recursive = rel.name in self.info.recursive
+            recursive = self._iso and rel.name in self.info.recursive
             for tup in rewritten:
                 rel.add(tup, recursive)
             # Only the facts the rewriting actually moved -- plus the delta the
@@ -570,6 +579,10 @@ class Chase:
         return changed
 
 
+class _Bounded(Exception):
+    """A bounded chase (`no_iso_check`) reached its round or time limit."""
+
+
 def _membership(value, container):
     from .values import LIST, SET, vtype, values_equal
     if vtype(container) in (SET, LIST):
@@ -586,10 +599,11 @@ def _explain_binding(rule, bindings):
 
 class Options:
     __slots__ = ("max_facts", "max_rounds", "timeout", "seed", "allow_unstratified",
-                 "strict", "stats")
+                 "strict", "stats", "no_iso_check", "hje")
 
     def __init__(self, max_facts=5_000_000, max_rounds=0, timeout=0.0, seed=0,
-                 allow_unstratified=False, strict=False, stats=False):
+                 allow_unstratified=False, strict=False, stats=False,
+                 no_iso_check=False, hje=True):
         self.max_facts = max_facts
         self.max_rounds = max_rounds
         self.timeout = timeout
@@ -597,3 +611,11 @@ class Options:
         self.allow_unstratified = allow_unstratified
         self.strict = strict
         self.stats = stats
+        # Keep every derived fact, isomorphic copies included.  The chase then
+        # need not terminate on a program with existential recursion, so it is
+        # meant to be bounded by `max_rounds` or `timeout`; reaching either
+        # stops it gracefully, with what was derived so far (`Chase.truncated`).
+        self.no_iso_check = no_iso_check
+        # Rewrite harmful joins away before the chase (hje.py) when the
+        # isomorphism check could otherwise lose answers.
+        self.hje = hje

@@ -295,6 +295,7 @@ release, together with the sdist, the wheel and their checksums. See
 vadalog run  program.vada            # evaluate, print the @output relations
 vadalog check program.vada           # parse and analyse only: strata, warnings
 vadalog explain program.vada         # the normalised program: strata, join order
+vadalog explain --hje program.vada   # the program after harmful join elimination
 vadalog ui                           # the local web editor (see below)
 vadalog examples                     # the bundled toy programs
 vadalog examples --extract DIR       # write them out, ready to edit and run
@@ -309,6 +310,9 @@ Useful flags for `run`:
 | `--format facts\|csv\|json` | output shape (default `facts`) |
 | `--max-facts N` | abort past `N` facts (default 5,000,000) |
 | `--max-rounds N`, `--timeout S` | other guards |
+| `--strict` | refuse a program whose harmful joins may lose answers |
+| `--no-hje` | do not rewrite harmful joins away before the chase |
+| `--no-iso-check` | keep isomorphic copies of facts: a reference chase, bounded by `--max-rounds` or `--timeout`, that stops with what it has derived |
 | `--allow-unstratified` | evaluate a non-stratifiable program anyway |
 | `--stats` | print activation and round counts |
 | `-p NAME=VALUE`, `-s NAME=TEXT`, `--params FILE` | values for `${NAME}` placeholders (below); also on `check` and `explain` |
@@ -444,14 +448,17 @@ Function libraries: `math`, `collections`, `nullManagement`, `datatypes`,
 **All temporal reasoning** is out, by design — intervals, `◆`/`■`, time
 granularity. So are probabilistic reasoning, every non-CSV data source
 (PostgreSQL, SQLite, Neo4j, OXPath, Redis, HTTP, buffers), the ML bridges, the
-REST and Jupyter front ends, external user-defined functions, and the warded
-rewriting (harmful-join elimination).
+REST and Jupyter front ends, and external user-defined functions.
 
 The two behaviours most likely to surprise:
 
 1. **Termination** rests on the global isomorphism check plus a fact budget, not
-   on a static wardedness guarantee. A program that leans on harmful-join
-   elimination may hit `--max-facts` here.
+   on a static wardedness guarantee. The check is complete only without
+   *harmful joins* (a join on a variable that can only hold labelled nulls).
+   `run` rewrites them away first (Harmful Join Elimination; `explain --hje`
+   shows the result) and warns about any it cannot remove; `check` lists them;
+   `--no-iso-check --max-rounds N` gives a bounded chase without the check to
+   compare against.
 2. **Non-stratifiable programs are rejected** by default rather than evaluated in
    an order-dependent way. `--allow-unstratified` evaluates them anyway.
 

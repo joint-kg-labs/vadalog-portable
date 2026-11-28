@@ -68,6 +68,9 @@ class Analysis:
         self.idb = set()
         self.edb = set()
         self.recursive = set()        # predicates that depend on themselves
+        self.affected = set()         # positions that may hold labelled nulls
+        self.harmful_joins = []       # list[HarmfulJoin]
+        self.iso_at_risk = False      # harmful joins the isomorphism check can break
 
 
 def analyse(program, libs, inputs=(), outputs=(), stratified=True):
@@ -79,6 +82,7 @@ def analyse(program, libs, inputs=(), outputs=(), stratified=True):
         _stratify(program, info)
     else:
         stratify_flat(program, info)
+    analyse_harmful_joins(program, info)
     return info
 
 
@@ -436,4 +440,203 @@ def stratify_flat(program, info):
     info.recursive = _recursive_predicates(edges)
     info.warnings.append(
         "evaluating without stratification: results may depend on rule order")
+    return info
+
+
+# --------------------------------------------------------------------------- #
+# Affected positions and harmful joins
+# --------------------------------------------------------------------------- #
+#
+# The chase suppresses a new fact of a recursive predicate when it is
+# isomorphic to one already derived (chase.py, instance.py).  For warded
+# programs that is complete only when no rule joins on a labelled null: a
+# suppressed copy carries a different null, and a join that needed exactly
+# that null can no longer be completed.  These definitions find such joins
+# statically.
+#
+#   - A position p[i] is *affected* when it may hold a labelled null.  The
+#     affected positions are the least fixpoint of two rules: the head
+#     position of an existential variable is affected, and so is the head
+#     position of a variable whose positive body occurrences are all in
+#     affected positions.
+#   - A variable is *harmful* in a rule when it occurs in the positive body
+#     only in affected positions.
+#   - A *harmful join* is a harmful variable occurring in at least two
+#     positive body atoms.
+#
+# Two extensions, both forced by features of this engine: a variable assigned
+# a Skolem term (`Z = #f(X)`) is a source of nulls just like an existential
+# one, and a variable assigned from a null-carrying variable (`Y = X`,
+# `Y = coalesce(X, Z)`) carries the nulls on.  Negated atoms bind nothing and
+# so take no part in the definitions.  A variable the rule tests to be a
+# constant (`D = n:isnull(X), D != #T`, the `Dom(X)` of the warded rewriting,
+# written by hje.py) carries no null, whatever its positions.
+
+_NULL_PASSING_CALLS = {"ifnull", "coalesce"}
+
+
+class HarmfulJoin:
+    """A harmful variable `var` joining the positive body atoms `atoms`
+    (indices into `rule.positive`) of `rule`."""
+
+    __slots__ = ("rule", "var", "atoms")
+
+    def __init__(self, rule, var, atoms):
+        self.rule = rule
+        self.var = var
+        self.atoms = atoms
+
+    def describe(self):
+        text = repr(self.rule)
+        if text.endswith("."):
+            text = text[:-1]
+        where = ""
+        if self.rule.line:
+            where = " (line %d)" % self.rule.line
+        return ("harmful join on %s in rule %s: isomorphism-based termination "
+                "may lose answers%s" % (self.var, text, where))
+
+    def __repr__(self):
+        return "HarmfulJoin(%s, %r)" % (self.var, self.rule)
+
+
+def null_carrying_vars(rule, affected):
+    """The variables of `rule` whose value may be a labelled null.
+
+    These are the existential variables, the harmful variables, and the
+    variables assigned a Skolem term or the value of one of the former.
+    """
+    occurrences = {}
+    for atom in rule.positive:
+        for pos, term in enumerate(atom.terms):
+            if isinstance(term, Var):
+                occurrences.setdefault(term.name, []).append((atom.name, pos))
+    carrying = set(rule.existential_vars)
+    for var, places in occurrences.items():
+        if all(p in affected for p in places):
+            carrying.add(var)
+    for cond in rule.assignments:              # topologically ordered
+        if _expression_may_be_null(cond.expr, carrying):
+            carrying.add(cond.var)
+    if rule.assignments:
+        carrying -= dom_guarded(rule)
+    return carrying
+
+
+def dom_guarded(rule):
+    """Variables `rule` requires to be constants: `D = n:isnull(X), D != #T`."""
+    flags = {}
+    for cond in rule.assignments:
+        e = cond.expr
+        if e.__class__ is ECall and e.name.rpartition(":")[2] == "isnull" \
+                and len(e.args) == 1 and e.args[0].__class__ is EVar:
+            flags[cond.var] = e.args[0].name
+    if not flags:
+        return set()
+    return {flags[c.var] for c in rule.filters
+            if c.var in flags and c.op in ("!=", "<>")
+            and c.expr.__class__ is EConst and c.expr.value is True}
+
+
+def _expression_may_be_null(expr, carrying):
+    cls = expr.__class__
+    if cls is EVar:
+        return expr.name in carrying
+    if cls is ECall and expr.name in _NULL_PASSING_CALLS:
+        return any(_expression_may_be_null(a, carrying) for a in expr.args)
+    return any(e.__class__ is ESkolem for e in walk(expr))
+
+
+def harmful_variables(rule, affected):
+    """Variables of `rule` occurring in the positive body only in affected positions."""
+    places = {}
+    for atom in rule.positive:
+        for pos, term in enumerate(atom.terms):
+            if isinstance(term, Var):
+                places.setdefault(term.name, []).append((atom.name, pos))
+    harmful = {v for v, ps in places.items() if all(p in affected for p in ps)}
+    if harmful and rule.assignments:
+        harmful -= dom_guarded(rule)
+    return harmful
+
+
+def affected_positions(rules):
+    """The least fixpoint of the two affectedness rules, as a set of (predicate, index).
+
+    A worklist re-examines a rule only when a predicate of its body gains an
+    affected position, so the cost is linear in the size of the program times
+    the (small) number of times each predicate changes.
+    """
+    readers = {}
+    tgds = [r for r in rules if r.kind == TGD and r.head]
+    for rule in tgds:
+        for atom in rule.positive:
+            readers.setdefault(atom.name, []).append(rule)
+    affected = set()
+    pending = list(tgds)
+    queued = set(id(r) for r in pending)
+    while pending:
+        rule = pending.pop()
+        queued.discard(id(rule))
+        carrying = null_carrying_vars(rule, affected)
+        if not carrying:
+            continue
+        for atom in rule.head:
+            for pos, term in enumerate(atom.terms):
+                if isinstance(term, Var) and term.name in carrying:
+                    place = (atom.name, pos)
+                    if place in affected:
+                        continue
+                    affected.add(place)
+                    for reader in readers.get(atom.name, ()):
+                        if id(reader) not in queued:
+                            queued.add(id(reader))
+                            pending.append(reader)
+    return affected
+
+
+def harmful_joins(rules, affected=None):
+    """Every harmful join of `rules`, in rule order; one entry per (rule, variable)."""
+    if affected is None:
+        affected = affected_positions(rules)
+    found = []
+    if not affected:
+        return found
+    for rule in rules:
+        atoms = rule.positive
+        if len(atoms) < 2:
+            continue
+        harmful = harmful_variables(rule, affected)
+        if not harmful:
+            continue
+        seen = []
+        for name in _ordered_body_vars(atoms):
+            if name not in harmful:
+                continue
+            where = [i for i, a in enumerate(atoms) if name in a.variables()]
+            if len(where) >= 2:
+                seen.append(HarmfulJoin(rule, name, where))
+        found.extend(seen)
+    return found
+
+
+def _ordered_body_vars(atoms):
+    out = []
+    for atom in atoms:
+        for v in atom.variables():
+            if v not in out:
+                out.append(v)
+    return out
+
+
+def analyse_harmful_joins(program, info):
+    """Fill `info.affected` and `info.harmful_joins` (called by `analyse`)."""
+    info.affected = affected_positions(program.rules)
+    info.harmful_joins = harmful_joins(program.rules, info.affected)
+    # The chase suppresses isomorphic copies only for recursive predicates, and
+    # a copy that differs from the original fact must carry a null, so only a
+    # recursive predicate with an affected position ever loses a fact.  Without
+    # one the harmful joins are harmless in practice: nothing is suppressed.
+    info.iso_at_risk = bool(info.harmful_joins) and any(
+        pred in info.recursive for pred, _pos in info.affected)
     return info
