@@ -47,14 +47,19 @@ def build_parser():
     run.add_argument("--timeout", type=float, default=0.0)
     run.add_argument("--seed", type=int, default=0)
     run.add_argument("--allow-unstratified", action="store_true")
-    run.add_argument("--strict", action="store_true")
+    run.add_argument("--strict", action="store_true",
+                     help="refuse a program with harmful joins instead of warning")
+    run.add_argument("--no-iso-check", action="store_true",
+                     help="keep isomorphic copies of facts: a reference chase that "
+                          "may not terminate; bound it with --max-rounds or --timeout")
     run.add_argument("--stats", action="store_true")
     run.add_argument("-v", "--verbose", action="store_true")
     _add_param_options(run)
 
     check = sub.add_parser("check", help="parse and analyse without evaluating")
     check.add_argument("program")
-    check.add_argument("--strict", action="store_true")
+    check.add_argument("--strict", action="store_true",
+                       help="exit with an error when the program has harmful joins")
     _add_param_options(check)
 
     explain = sub.add_parser("explain", help="show the normalised program")
@@ -105,7 +110,8 @@ def _options(args):
     return Options(max_facts=args.max_facts, max_rounds=args.max_rounds,
                    timeout=args.timeout, seed=args.seed,
                    allow_unstratified=args.allow_unstratified,
-                   strict=args.strict, stats=args.stats)
+                   strict=args.strict, stats=args.stats,
+                   no_iso_check=args.no_iso_check)
 
 
 def _params(args):
@@ -269,6 +275,10 @@ def _check(args):
     for warning in runner.bindings.warnings:
         print("warning: %s" % warning, file=sys.stderr)
     print(describe_check(program, runner, info))
+    if args.strict and info.harmful_joins and info.iso_at_risk:
+        print("error: the program has %d harmful join(s) (--strict)"
+              % len(info.harmful_joins), file=sys.stderr)
+        return 1
     return 0
 
 
