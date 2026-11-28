@@ -6,7 +6,7 @@ language, implemented in Python with **no runtime dependencies at all**.
 It runs anywhere Python 3.9+ runs — macOS first, then Linux and Windows — and,
 as a native binary, on machines with no Python at all. There is no virtual
 machine, no build system, no Docker, no database, no parser generator. The whole
-engine is just over 4,000 lines of standard-library Python.
+engine is about 5,700 lines of standard-library Python.
 
 ---
 
@@ -293,7 +293,7 @@ release, together with the sdist, the wheel and their checksums. See
 
 ```bash
 vadalog run  program.vada            # evaluate, print the @output relations
-vadalog check program.vada           # parse and analyse only: strata, warnings
+vadalog check program.vada           # parse and analyse only: strata, warnings, harmful joins
 vadalog explain program.vada         # the normalised program: strata, join order
 vadalog explain --hje program.vada   # the program after harmful join elimination
 vadalog ui                           # the local web editor (see below)
@@ -438,7 +438,10 @@ set and list operators; monotonic aggregates (`msum`, `mprod`, `mcount`,
 `munion`, and the `monotonic` library) and deterministic stratified aggregates
 (`min`, `max`, `count`, `sum`, `prod`, `avg`, `set`, `list`, `union`);
 `@input`/`@output`/`@bind`/`@mapping`/`@post`/`@library`/`@include`; CSV read
-and write; parameterised programs (`${name}`, filled in at load time).
+and write; parameterised programs (`${name}`, filled in at load time);
+harmful join elimination, which rewrites the joins on labelled nulls that the
+termination check could otherwise lose answers on, before the chase
+(`explain --hje` shows the rewritten program).
 
 Function libraries: `math`, `collections`, `nullManagement`, `datatypes`,
 `regex`, `hashCode`, `monotonic`.
@@ -476,7 +479,8 @@ src/vadalog/
   params.py       parameterised programs: ${name} values and checks
   parser.py       recursive descent + precedence climbing
   ast.py          program representation
-  analysis.py     arity, safety, stratification, aggregate placement
+  analysis.py     arity, safety, stratification, aggregate placement, harmful joins
+  hje.py          harmful join elimination: the rewriting run before the chase
   expressions.py  expression evaluation
   functions.py    built-in operators and libraries
   aggregates.py   monotonic tables and stratified aggregates
