@@ -4,7 +4,7 @@ from .ast import EAgg, EBinary, ECall, EConst, ESkolem, EUnary, EVar
 from .errors import ArithmeticFailure, StaticError, TypeFailure
 from .functions import BUILTINS, LibraryRegistry
 from .values import (BOOLEAN, LIST, SET, STRING, compare, fresh_null, is_null,
-                     is_numeric, to_string, values_equal, vtype)
+                     is_numeric, to_string, tuple_key, values_equal, vtype)
 
 
 class EvalContext:
@@ -186,7 +186,7 @@ def _call(expr, ctx):
 
 def _skolem(expr, ctx):
     args = tuple(evaluate(a, ctx) for a in expr.args)
-    key = (expr.name, args)
+    key = (expr.name, tuple_key(args))
     null = ctx.skolem.get(key)
     if null is None:
         null = fresh_null()

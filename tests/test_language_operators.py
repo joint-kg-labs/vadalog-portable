@@ -271,3 +271,28 @@ def test_list_literal_over_variables():
         q(L) :- p(X,Y), L = [X,Y,3].
         @output("q").
     """, 'q([1,2,3]).')
+
+
+def test_list_equality_distinguishes_a_boolean_from_an_integer():
+    assert_answers("""
+        a([1]).
+        b([#T]).
+        q(E,N) :- a(X), b(Y), E = (X == Y), N = (X != Y).
+        @output("q").
+    """, 'q(#F,#T).')
+
+
+def test_list_equality_matches_scalar_equality():
+    assert_answers("""
+        a(1).
+        q(S,L,N) :- a(X), S = (1 == #T), L = ([1] == [#T]), N = ([[0]] == [[#F]]).
+        @output("q").
+    """, 'q(#F,#F,#F).')
+
+
+def test_contains_on_nested_list_distinguishes_a_boolean_from_an_integer():
+    assert_answers("""
+        a([[1]]).
+        q(J) :- a(X), J = contains(X,[#T]).
+        @output("q").
+    """, 'q(#F).')

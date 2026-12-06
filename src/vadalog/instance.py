@@ -6,9 +6,12 @@ Relations keep facts in **insertion order** (Python dicts are ordered).  That
 makes evaluation deterministic without imposing an artificial sort, and it means
 base facts are consumed in the order they appear in the program -- which is what
 monotonic aggregates rely on.
+
+Facts are stored under `tuple_key(fact)`, not the fact itself, so that #T and 1
+remain two facts; for most facts the key is the fact.
 """
 
-from .values import MarkedNull
+from .values import MarkedNull, tuple_key
 
 _CANON_NULLS = []
 
@@ -53,7 +56,7 @@ class Relation:
     def __init__(self, name, arity):
         self.name = name
         self.arity = arity
-        self.facts = {}            # tuple -> None, insertion ordered
+        self.facts = {}            # key -> tuple, insertion ordered
         self.delta = {}            # added in the previous round: drives semi-naive
         self.pending = {}          # added in the current round
         self.canon = set()
@@ -65,20 +68,21 @@ class Relation:
 
     def add(self, tup, isomorphism_check=True):
         """Insert a fact.  Returns True when it was genuinely new."""
-        if tup in self.facts:
+        k = tuple_key(tup)
+        if k in self.facts:
             return False
         if isomorphism_check:
-            c = canonical(tup)
+            c = canonical(k)
             if c in self.canon:
                 return False
             self.canon.add(c)
-        self.facts[tup] = None
-        self.pending[tup] = None
+        self.facts[k] = tup
+        self.pending[k] = tup
         # Indexes over `facts` are append-only: extend the ones already built
         # rather than dropping them, so a round costs what it adds and not what
         # the relation already holds (SPECIFICATION.md sec. 7.3).
         for positions, idx in self._index.items():
-            idx.setdefault(tuple(tup[p] for p in positions), []).append(tup)
+            idx.setdefault(tuple(k[p] for p in positions), []).append(tup)
         self._old = None
         return True
 
@@ -92,28 +96,31 @@ class Relation:
         self._old = None
 
     def start_round(self, new_delta):
-        """Make `new_delta` the driving delta and open a fresh pending set."""
-        self.delta = {t: None for t in new_delta}
+        """Make the facts `new_delta` the driving delta and open a fresh pending set."""
+        self._open_round({tuple_key(t): t for t in new_delta})
+
+    def advance(self):
+        self._open_round(self.pending)
+
+    def _open_round(self, delta):
+        self.delta = delta
         self.pending = {}
         self._delta_index = {}
         self._old = None
-
-    def advance(self):
-        self.start_round(self.pending)
 
     # -- access ------------------------------------------------------------ #
 
     def source(self, which):
         if which == ALL:
-            return self.facts
+            return self.facts.values()
         if which == DELTA:
-            return self.delta
+            return self.delta.values()
         delta = self.delta
         if not delta:
-            return self.facts
+            return self.facts.values()
         old = self._old
         if old is None:
-            old = self._old = [t for t in self.facts if t not in delta]
+            old = self._old = [t for k, t in self.facts.items() if k not in delta]
         return old
 
     def ordered(self, which=ALL):
@@ -124,8 +131,8 @@ class Relation:
         idx = self._index.get(positions)
         if idx is None:
             idx = {}
-            for t in self.facts:
-                idx.setdefault(tuple(t[p] for p in positions), []).append(t)
+            for k, t in self.facts.items():
+                idx.setdefault(tuple(k[p] for p in positions), []).append(t)
             self._index[positions] = idx
         return idx.get(key, ())
 
@@ -133,8 +140,8 @@ class Relation:
         idx = self._delta_index.get(positions)
         if idx is None:
             idx = {}
-            for t in self.delta:
-                idx.setdefault(tuple(t[p] for p in positions), []).append(t)
+            for k, t in self.delta.items():
+                idx.setdefault(tuple(k[p] for p in positions), []).append(t)
             self._delta_index[positions] = idx
         return idx.get(key, ())
 
@@ -142,6 +149,7 @@ class Relation:
         """Facts whose values at `positions` equal `key`, in insertion order."""
         if not positions:
             return self.source(which)
+        key = tuple_key(key)
         if which == DELTA:
             return self._delta_bucket(positions, key)
         bucket = self._bucket(positions, key)
@@ -156,9 +164,13 @@ class Relation:
             return bucket
         if len(hot) >= len(bucket):
             return ()
+        hot = [tuple_key(t) for t in hot]
         if len(hot) > 4:
             hot = set(hot)
-        return [t for t in bucket if t not in hot]
+        return [t for t in bucket if tuple_key(t) not in hot]
+
+    def __contains__(self, tup):
+        return tuple_key(tup) in self.facts
 
     def __len__(self):
         return len(self.facts)
@@ -187,7 +199,7 @@ class Instance:
 
     def contains(self, name, tup):
         rel = self.rels.get(name)
-        return rel is not None and tup in rel.facts
+        return rel is not None and tup in rel
 
     def clear_deltas(self):
         for rel in self.rels.values():
@@ -195,7 +207,7 @@ class Instance:
 
     def promote_all_to_delta(self):
         for rel in self.rels.values():
-            rel.start_round(list(rel.facts))
+            rel._open_round(dict(rel.facts))
 
     def total(self):
         """The number of facts, maintained incrementally.

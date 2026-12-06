@@ -11,7 +11,7 @@ from .egd import Equalities
 from .errors import ReasoningFailure, ResourceExceeded, StaticError
 from .expressions import EvalContext, compare_values, evaluate
 from .instance import ALL, DELTA, OLD, Instance
-from .values import fresh_null
+from .values import fresh_null, tuple_key, value_key
 
 
 # --------------------------------------------------------------------------- #
@@ -154,7 +154,7 @@ def body_signature(rule):
     shape = []
     for kind, atoms in (("+", rule.positive), ("-", rule.negative)):
         for atom in atoms:
-            terms = tuple(("c", t.value) if isinstance(t, Const) else ("v", t.name)
+            terms = tuple(("c", value_key(t.value)) if isinstance(t, Const) else ("v", t.name)
                           for t in atom.terms)
             shape.append((kind, atom.name, terms))
     return tuple(shape)
@@ -337,7 +337,8 @@ class Chase:
         for tup in candidates:
             ok = True
             for pos, earlier in ap.repeat_positions:
-                if tup[pos] != tup[earlier]:
+                a, b = tup[pos], tup[earlier]
+                if a != b or value_key(a) != value_key(b):
                     ok = False
                     break
             if not ok:
@@ -450,7 +451,7 @@ class Chase:
         group_vars = aggs[0].group_by
         groups = {}
         for bindings in self._apply_full(rule):
-            gkey = tuple(bindings[v] for v in group_vars)
+            gkey = tuple_key(tuple(bindings[v] for v in group_vars))
             slot = groups.get(gkey)
             if slot is None:
                 slot = groups[gkey] = {"first": dict(bindings),
@@ -549,7 +550,7 @@ class Chase:
             rewritten = []
             touched = []
             differs = False
-            for tup in rel.facts:
+            for tup in rel.facts.values():
                 new = self.equalities.resolve_tuple(tup)
                 if new != tup:
                     differs = True
@@ -558,7 +559,7 @@ class Chase:
             if not differs:
                 continue
             changed = True
-            carried = [self.equalities.resolve_tuple(t) for t in rel.delta]
+            carried = [self.equalities.resolve_tuple(t) for t in rel.delta.values()]
             rel.reset()
             recursive = self._iso and rel.name in self.info.recursive
             for tup in rewritten:
@@ -568,10 +569,10 @@ class Chase:
             # match that involves none of them was enumerated before the
             # rewriting and its outcome has not changed, so replaying the whole
             # relation would re-enumerate the entire join for nothing.
-            fresh = dict.fromkeys(carried)
+            fresh = {tuple_key(t): t for t in carried}
             for tup in touched:
-                fresh.setdefault(tup, None)
-            rel.start_round([t for t in fresh if t in rel.facts])
+                fresh.setdefault(tuple_key(tup), tup)
+            rel.start_round([t for t in fresh.values() if t in rel])
         if changed:
             # Resolution can merge two facts into one, so the running total of
             # the instance no longer follows from the additions alone.

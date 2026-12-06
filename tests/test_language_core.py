@@ -199,3 +199,104 @@ def test_example_24_recursion_with_negation():
         f(Y,X) :- f(X,Y), not b(X,Z).
         @output("f").
     """, 'f(5,3). f(2,3). f(3,5).')
+
+# --------------------------------------------------------------------------- #
+# #T and #F are booleans, distinct from the numbers 1 and 0
+# --------------------------------------------------------------------------- #
+
+def test_boolean_and_integer_facts_are_distinct():
+    assert_answers("""
+        p(1).
+        p(#T).
+        p(0).
+        p(#F).
+        @output("p").
+    """, 'p(1). p(#T). p(0). p(#F).')
+
+
+def test_boolean_and_double_facts_are_distinct():
+    assert_answers("""
+        p(1.0).
+        p(#T).
+        @output("p").
+    """, 'p(1.0). p(#T).')
+
+
+def test_join_does_not_match_a_boolean_with_an_integer():
+    assert_answers("""
+        p(1).
+        p(#T).
+        q(#T).
+        r(X) :- p(X), q(X).
+        @output("r").
+    """, 'r(#T).')
+
+
+def test_join_does_not_match_false_with_zero():
+    assert_answers("""
+        p(#F).
+        p(0).
+        q(0).
+        r(X) :- p(X), q(X).
+        @output("r").
+    """, 'r(0).')
+
+
+def test_constant_in_body_does_not_match_an_integer():
+    assert_answers("""
+        t(1,"a").
+        t(#T,"b").
+        q(Y) :- t(#T,Y).
+        @output("q").
+    """, 'q("b").')
+
+
+def test_repeated_variable_does_not_match_a_boolean_with_an_integer():
+    assert_answers("""
+        p(1,#T).
+        p(#F,0).
+        p(#T,#T).
+        q(X) :- p(X,X).
+        @output("q").
+    """, 'q(#T).')
+
+
+def test_negation_does_not_match_a_boolean_with_an_integer():
+    assert_answers("""
+        q(1).
+        q(#T).
+        r(#T).
+        s(X) :- q(X), not r(X).
+        @output("s").
+    """, 's(1).')
+
+
+def test_recursive_relation_keeps_a_boolean_and_an_integer():
+    assert_answers("""
+        e(1).
+        e(#T).
+        path(X) :- e(X).
+        path(X) :- path(X), e(X).
+        @output("path").
+    """, 'path(1). path(#T).')
+
+
+def test_semi_naive_join_keeps_an_old_fact_next_to_a_new_boolean_one():
+    assert_answers("""
+        e(1,1).
+        s(1).
+        e(X,#T) :- s(X).
+        r(X,Y,Z) :- e(X,Y), e(X,Z).
+        @output("r").
+    """, 'r(1,1,1). r(1,1,#T). r(1,#T,1). r(1,#T,#T).')
+
+
+def test_lists_holding_a_boolean_and_an_integer_are_distinct():
+    assert_answers("""
+        p([1]).
+        p([#T]).
+        q([#T]).
+        r(X) :- p(X), q(X).
+        @output("p").
+        @output("r").
+    """, 'p([1]). p([#T]). r([#T]).')

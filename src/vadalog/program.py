@@ -294,7 +294,7 @@ class Runner:
 
         for pred in self.bindings.outputs:
             rel = self.chase.instance.rels.get(pred)
-            rows = list(rel.facts) if rel is not None else []
+            rows = rel.ordered() if rel is not None else []
             directives = self.bindings.posts.get(pred, [])
             if directives:
                 rows = apply_all(rows, directives)

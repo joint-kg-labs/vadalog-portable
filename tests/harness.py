@@ -14,7 +14,7 @@ from vadalog.chase import Options                    # noqa: E402
 from vadalog.parser import parse                     # noqa: E402
 from vadalog.program import Runner, load_text        # noqa: E402
 from vadalog.values import (MarkedNull, format_fact, is_null,  # noqa: E402
-                            values_equal)
+                            tuple_key, values_equal)
 
 PROGRAMS = os.path.dirname(__file__)   # default base directory for @bind paths
 
@@ -48,7 +48,16 @@ def parse_facts(text):
 
 
 def flatten(relations):
-    return {(pred, tup) for pred, rows in relations.items() for tup in rows}
+    """The facts as (predicate, tuple) pairs, without duplicates.
+
+    Deduplicated by `tuple_key`, not by a Python set, so that `p(#T)` and
+    `p(1)` stay two facts.
+    """
+    out = {}
+    for pred, rows in relations.items():
+        for tup in rows:
+            out.setdefault((pred, tuple_key(tup)), (pred, tup))
+    return list(out.values())
 
 
 def _skeleton(pred, tup):
@@ -57,7 +66,7 @@ def _skeleton(pred, tup):
 
 def isomorphic(a, b):
     """True when the two answer sets differ only by a renaming of marked nulls."""
-    a, b = list(a), set(b)
+    a, b = list(a), list(b)
     if len(a) != len(b):
         return False
     by_skeleton = {}
