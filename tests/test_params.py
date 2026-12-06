@@ -21,11 +21,12 @@ from vadalog.params import (load_json, normalize, parse_assignment,  # noqa: E40
                             parse_string_assignment)
 from vadalog.program import (Runner, load_program, load_text,       # noqa: E402
                              run_file, run_text)
+from vadalog.values import is_null                                  # noqa: E402
 
 
-def run(text, params=None, base_dir=None):
+def run(text, params=None, base_dir=None, **options):
     program = load_text(text, params=params)
-    return Runner(program, Options(), base_dir=base_dir or os.getcwd()).run()
+    return Runner(program, Options(**options), base_dir=base_dir or os.getcwd()).run()
 
 
 def write(path, text):
@@ -60,6 +61,14 @@ def test_placeholders_in_body_conditions_and_head():
     """
     result = run(text, {"X": 1, "T": 0.2})
     assert result.relations["cl"] == [(1, 2, 0.5)]
+
+
+@pytest.mark.parametrize("value, rows", [(5, 1), (1, 0)])
+def test_placeholder_in_a_condition_only_body_with_an_existential_head(value, rows):
+    text = 'p(Z) :- X = ${N}, X > 3. @output("p").'
+    result = run(text, {"N": value}, max_rounds=50)
+    assert len(result.relations["p"]) == rows
+    assert all(is_null(v) for (v,) in result.relations["p"])
 
 
 def test_placeholders_in_arithmetic_including_negative_values():
