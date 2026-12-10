@@ -50,6 +50,13 @@ ALL, DELTA, OLD = "all", "delta", "old"
 
 
 class Relation:
+    """The facts of one predicate.
+
+    `facts`, `delta` and `pending` map `tuple_key(fact)` to the fact: iterating
+    them directly yields keys, in which #T and #F are stand-ins.  Code outside
+    this module reads the facts with `ordered()`.
+    """
+
     __slots__ = ("name", "arity", "facts", "delta", "pending", "canon",
                  "_index", "_delta_index", "_old")
 

@@ -221,11 +221,12 @@ def tuple_key(tup):
 
     The tuple itself is returned when it holds no boolean, list or set, which
     is the common case and keeps the fact store's hot paths allocation-free.
+    The check runs in `isdisjoint` rather than in a Python loop, since it is
+    made on every insertion and every lookup.
     """
-    for v in tup:
-        if type(v) in _KEYED_TYPES:
-            return tuple(map(value_key, tup))
-    return tup
+    if _KEYED_TYPES.isdisjoint(map(type, tup)):
+        return tup
+    return tuple(map(value_key, tup))
 
 
 # --------------------------------------------------------------------------- #
