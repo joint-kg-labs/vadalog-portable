@@ -13,7 +13,7 @@ Two families:
 
 from .ast import INCREASING_AGGS, NONMONOTONIC_AGGS
 from .errors import TypeFailure
-from .values import SET, compare, is_numeric, sort_key, vtype
+from .values import SET, compare, is_numeric, sort_key, tuple_key, vtype
 
 DOUBLE_PRECISION = 10
 
@@ -37,8 +37,8 @@ class AggregationTable:
 
     def step(self, agg, group_values, contributor_values, value):
         op = agg.op
-        gkey = (agg.agg_id, group_values, contributor_values)
-        rkey = (agg.agg_id, group_values)
+        gkey = (agg.agg_id, tuple_key(group_values), tuple_key(contributor_values))
+        rkey = (agg.agg_id, tuple_key(group_values))
 
         if op in ("mmin", "mmax"):
             current = self.running.get(rkey)
@@ -150,7 +150,7 @@ def dedupe_by_contributors(pairs):
     """`count(X, <C...>)` counts distinct contributor tuples (sec. 6.2)."""
     seen = {}
     for contrib, value in pairs:
-        seen.setdefault(contrib, value)
+        seen.setdefault(tuple_key(contrib), value)
     return list(seen.values())
 
 

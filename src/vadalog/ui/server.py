@@ -314,7 +314,7 @@ def do_relations(body, root):
         if not arity:
             continue
         rel = instance.rels.get(name) if instance is not None else None
-        rows = list(rel.facts) if rel is not None else []
+        rows = rel.ordered() if rel is not None else []
         types, samples, nulls = _describe(rows, arity)
         names = _column_names(program, name, arity)
         relations.append({

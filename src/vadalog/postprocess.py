@@ -4,7 +4,7 @@ import re
 
 from .errors import StaticError
 from .instance import has_null
-from .values import sort_key
+from .values import sort_key, tuple_key
 
 _CALL = re.compile(r"^\s*(\w+)\s*(?:\(\s*(.*?)\s*\))?\s*$", re.S)
 
@@ -67,7 +67,10 @@ def apply_all(facts, directives):
 
 def _apply(rows, d):
     if d.name == "unique":
-        return list(dict.fromkeys(rows))
+        seen = {}
+        for r in rows:
+            seen.setdefault(tuple_key(r), r)
+        return list(seen.values())
     if d.name == "certain":
         return [r for r in rows if not has_null(r)]
     if d.name == "limit":

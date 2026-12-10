@@ -65,6 +65,16 @@ def test_example_29_recursive_skolem():
     """, 'b(1,z1,3,4,z3). b(2,z2,4,5,z4). b(2,z2,6,5,z4). b(4,z2,6,5,z5).')
 
 
+def test_skolem_terms_over_a_boolean_and_an_integer_differ():
+    assert_answers("""
+        p(1,"a").
+        p(#T,"b").
+        s(Y,Z) :- p(X,Y), Z = #sk(X).
+        same(X,Y) :- s(X,Z), s(Y,Z), X != Y.
+        @output("same").
+    """, '')
+
+
 # --------------------------------------------------------------------------- #
 # EGDs
 # --------------------------------------------------------------------------- #
@@ -125,6 +135,28 @@ def test_egd_groups_by_shared_key():
         Z1=Z2 :- t2(Z1,CF1,CCIA,VALUE),t2(Z2,CF2,CCIA,VALUE2).
         @output("t2").
     """, 't2(z1,1,10,5.0). t2(z1,1,11,6.0). t2(z1,2,11,7.0).')
+
+
+def test_egds_whose_bodies_differ_by_a_boolean_constant_are_not_shared():
+    assert_answers("""
+        s(1).
+        f(1).
+        r(A,B,C) :- s(Q).
+        A=B :- r(A,B,C), f(1).
+        B=C :- r(A,B,C), f(#T).
+        @output("r").
+    """, 'r(z1,z1,z2).')
+
+
+def test_egd_rewrite_to_a_boolean_and_an_integer_drives_both_facts():
+    assert_answers("""
+        a(1).
+        a(#T).
+        q(X,Y) :- a(X).
+        Y=X :- q(X,Y).
+        hit(X) :- q(X,Y), Y == #T.
+        @output("hit").
+    """, 'hit(#T).')
 
 
 # --------------------------------------------------------------------------- #

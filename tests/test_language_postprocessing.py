@@ -141,3 +141,12 @@ def test_unique_is_accepted():
         @output("q").
         @post("q", "unique").
     """, 'q(1).')
+
+
+def test_unique_keeps_a_boolean_and_an_integer():
+    assert_answers("""
+        p(1).
+        p(#T).
+        @output("p").
+        @post("p","unique").
+    """, 'p(1). p(#T).')

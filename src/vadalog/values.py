@@ -176,7 +176,56 @@ def values_equal(a, b):
         return float(a) == float(b)
     if ta != tb:
         return False
-    return a == b
+    return value_key(a) == value_key(b)
+
+
+# --------------------------------------------------------------------------- #
+# Hashing
+# --------------------------------------------------------------------------- #
+
+class _BooleanKey:
+    """Stands in for #T or #F inside a key: equal to nothing but itself."""
+
+    __slots__ = ("value",)
+
+    def __init__(self, value):
+        self.value = value
+
+    def __repr__(self):
+        return "#T" if self.value else "#F"
+
+
+_TRUE_KEY, _FALSE_KEY = _BooleanKey(True), _BooleanKey(False)
+_KEYED_TYPES = frozenset((bool, tuple, frozenset))
+
+
+def value_key(v):
+    """A hashable stand-in for `v`, for use wherever values key a dict or set.
+
+    Python has `True == 1` and `hash(True) == hash(1)`, so a raw value used as
+    a key merges the boolean #T with the integer 1 (and #F with 0), including
+    inside lists and sets.  Every other value is its own key.
+    """
+    t = type(v)
+    if t is bool:
+        return _TRUE_KEY if v else _FALSE_KEY
+    if t is tuple:
+        return tuple_key(v)
+    if t is frozenset:
+        return frozenset(map(value_key, v))
+    return v
+
+
+def tuple_key(tup):
+    """`value_key` applied to each element of a fact or key tuple.
+
+    The tuple itself is returned when it holds no boolean, list or set, which
+    is the common case and keeps the fact store's hot paths allocation-free.
+    """
+    for v in tup:
+        if type(v) in _KEYED_TYPES:
+            return tuple(map(value_key, tup))
+    return tup
 
 
 # --------------------------------------------------------------------------- #

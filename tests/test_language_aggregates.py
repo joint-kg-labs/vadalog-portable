@@ -183,3 +183,59 @@ def test_company_control():
         assert (company, company) in got
     for target in ["c1", "c2", "c3", "c4", "sink"]:
         assert ("source", target) in got, "source should control %s" % target
+
+
+def test_count_keeps_a_boolean_and_an_integer_apart():
+    assert_answers("""
+        p(1).
+        p(#T).
+        c(N) :- p(Y), N = count(Y).
+        @output("c").
+    """, 'c(2).')
+
+
+def test_group_by_keeps_a_boolean_and_an_integer_apart():
+    assert_answers("""
+        e(1,"a").
+        e(#T,"b").
+        e(#T,"c").
+        c(G,N) :- e(G,Y), N = count(Y).
+        @output("c").
+    """, 'c(1,1). c(#T,2).')
+
+
+def test_contributors_keep_a_boolean_and_an_integer_apart():
+    assert_answers("""
+        e("g",1,2).
+        e("g",#T,3).
+        s(G,N) :- e(G,C,V), N = sum(V,<C>).
+        @output("s").
+    """, 's("g",5).')
+
+
+def test_monotonic_group_keeps_a_boolean_and_an_integer_apart():
+    assert_answers("""
+        s(1.0,1).
+        s(2.0,#T).
+        f(J,G) :- s(X,G), J = msum(X).
+        @output("f").
+    """, 'f(1.0,1). f(2.0,#T).')
+
+
+def test_monotonic_contributors_keep_a_boolean_and_an_integer_apart():
+    assert_answers("""
+        edge(1,2).
+        edge(#T,2).
+        indegree(Y,J) :- edge(X,Y), J = msum(1,<X>).
+        @output("indegree").
+        @post("indegree","max(2)").
+    """, 'indegree(2,2).')
+
+
+def test_monotonic_group_with_shared_contributor_keeps_a_boolean_and_an_integer_apart():
+    assert_answers("""
+        s(1.0,1,"c").
+        s(2.0,#T,"c").
+        f(J,G) :- s(X,G,C), J = msum(X,<C>).
+        @output("f").
+    """, 'f(1.0,1). f(2.0,#T).')
