@@ -449,9 +449,9 @@ class Chase:
         if not rule.existential_vars or all(
                 self._iso and atom.name in self.info.recursive for atom in rule.head):
             return {v: fresh_null() for v in rule.existential_vars}
-        key = (id(rule),) + tuple(bindings[t.name] for atom in rule.head
-                                  for t in atom.terms
-                                  if not isinstance(t, Const) and t.name in bindings)
+        key = (id(rule),) + tuple_key(tuple(bindings[t.name] for atom in rule.head
+                                            for t in atom.terms
+                                            if not isinstance(t, Const) and t.name in bindings))
         nulls = self.triggers.get(key)
         if nulls is None:
             nulls = self.triggers[key] = {v: fresh_null() for v in rule.existential_vars}

@@ -107,6 +107,15 @@ def test_stratified_aggregate_with_existential_head_has_a_null_per_group():
     """, 'n(1,2,z1). n(2,1,z2).', max_rounds=50)
 
 
+def test_stratified_aggregate_with_existential_head_keeps_true_and_1_groups_apart():
+    assert_answers("""
+        e(#T,1).
+        e(1,2).
+        n(X,C,Z) :- e(X,Y), C = count(Y).
+        @output("n").
+    """, 'n(#T,1,z1). n(1,1,z2).', max_rounds=50)
+
+
 def test_stratified_aggregate_existential_feeds_a_later_rule():
     assert_answers("""
         e(1,2).
