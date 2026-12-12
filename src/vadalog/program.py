@@ -1,6 +1,7 @@
 """Loading, annotation handling and orchestration (SPECIFICATION.md sec. 7.1, 8, 10)."""
 
 import os
+import time
 
 from . import analysis as ana
 from .ast import Program
@@ -202,8 +203,11 @@ class Runner:
         self.chase = None
         self.source_program = program     # before harmful join elimination
         self.hje_report = None
+        self.deadline = None              # --timeout, from the start of prepare()
 
     def prepare(self):
+        if self.options.timeout and self.deadline is None:
+            self.deadline = time.monotonic() + self.options.timeout
         reset_nulls()
         seed_rng(self.options.seed)
         self.bindings = collect_annotations(self.program)
@@ -233,7 +237,7 @@ class Runner:
         rewritten, report = hje.rewrite(
             self.program, self.info, self.bindings.libraries,
             inputs=self.bindings.inputs, outputs=self.bindings.outputs,
-            stratified=not self.options.allow_unstratified)
+            stratified=not self.options.allow_unstratified, deadline=self.deadline)
         self.hje_report = report
         if rewritten is not None:
             self.program = rewritten
@@ -283,7 +287,8 @@ class Runner:
         result.warnings.extend(self._termination_warnings())
 
         self.chase = Chase(self.program, self.info, self.bindings.libraries,
-                           self.options, reorder=not self._order_sensitive())
+                           self.options, reorder=not self._order_sensitive(),
+                           deadline=self.deadline)
         self._load_facts()
         self._load_inputs()
         self.chase.run()

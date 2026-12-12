@@ -5,12 +5,15 @@ Joins in Warded Datalog+/-", RuleML+RR 2021.
 """
 
 import os
+import random
 import sys
+import time
 
 import pytest
 
 from harness import PROGRAMS, assert_answers, run  # noqa: F401
 from vadalog import hje
+from vadalog.ast import Atom, Const, Var
 from vadalog.chase import Options
 from vadalog.cli import main
 from vadalog.errors import ResourceExceeded
@@ -220,6 +223,184 @@ def test_rule_budget(monkeypatch):
     r = runner(EXAMPLE_1)
     assert r.program is r.source_program
     assert "more than 1 rules" in r.hje_report.skipped[0][1]
+
+
+# -- matching budget and --timeout ------------------------------------------------- #
+#
+# Folding tries to map the core of an ancestor onto the core of a node.  On
+# cores with many atoms of the same shape a failing search used to try every
+# arrangement before giving up, so the rewriting ran for minutes, and before the
+# clock of --timeout started.
+
+HANG = """
+p1(X,Z,Y) :- p1(Z,Z,W), p1(Y,Z,X).
+p1(M,Z,X) :- p1(Z,Y,"c"), p0(Z,Y), q(X,"c").
+p0(Z,Z), q(Z,Z) :- p1(W,W,Z), e2("a",Y), p0(W,X).
+"""
+
+HANG_FACTS = """
+p1("a","a","c"). p1("b","a","c"). p0("a","a"). p0("b","a"). q("c","c"). e2("a","x").
+@output("p1"). @output("p0"). @output("q").
+"""
+
+
+def test_folding_search_does_not_hang(tmp_path, capsys):
+    path = write(tmp_path, "hang.vada", HANG)
+    started = time.monotonic()
+    assert main(["run", path, "--timeout", "5"]) == 0
+    assert time.monotonic() - started < 60
+    err = capsys.readouterr().err
+    assert "left the rule unchanged: folding the hu-tree takes more than %d matching steps" \
+        % hje.MAX_MATCH_STEPS in err
+
+
+def test_folding_search_gives_up_soundly():
+    r = runner(HANG + HANG_FACTS)
+    reasons = [why for _rule, why, _line in r.hje_report.skipped]
+    assert any("matching steps" in why for why in reasons)
+    result = r.run()
+    assert any("harmful join" in w for w in result.warnings)
+    reference = run(HANG + HANG_FACTS, no_iso_check=True, max_rounds=30)
+    assert null_free(result) == null_free(reference)
+
+
+def test_match_budget(monkeypatch):
+    monkeypatch.setattr(hje, "MAX_MATCH_STEPS", 0)
+    r = runner(EXAMPLE_1)
+    assert r.program is r.source_program
+    assert r.hje_report.skipped[0][1] == "folding the hu-tree takes more than 0 matching steps"
+    result = r.run()
+    assert {t[0] for t in result.relations["q"]} == {"x"}     # as with --no-hje
+    assert any("harmful join" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("text", [EXAMPLE_1, EXAMPLE_2, FOLDING])
+def test_match_budget_leaves_room(monkeypatch, text):
+    before = runner(text)
+    monkeypatch.setattr(hje, "MAX_MATCH_STEPS", hje.MAX_MATCH_STEPS // 100)
+    after = runner(text)
+    assert not after.hje_report.skipped
+    assert [repr(rule) for rule in after.program.rules] == \
+        [repr(rule) for rule in before.program.rules]
+
+
+def test_timeout_covers_the_rewriting():
+    r = Runner(load_text(EXAMPLE_1), Options(timeout=5), base_dir=PROGRAMS)
+    r.deadline = time.monotonic() - 1
+    with pytest.raises(ResourceExceeded, match="eliminating harmful joins"):
+        r.prepare()
+
+
+def test_timeout_is_shared_with_the_chase():
+    r = runner(EXAMPLE_1, timeout=5)
+    assert r.deadline is not None
+    r.deadline = time.monotonic() - 1               # the rewriting used it all up
+    with pytest.raises(ResourceExceeded, match="--timeout"):
+        r.run()
+
+
+def test_timeout_cli(tmp_path, capsys, monkeypatch):
+    clock = iter(range(0, 10_000, 10))
+    monkeypatch.setattr(hje.time, "monotonic", lambda: next(clock))
+    path = write(tmp_path, "e1.vada", EXAMPLE_1)
+    assert main(["run", path, "--timeout", "5"]) == 3
+    err = capsys.readouterr().err
+    assert "ran out of time (--timeout) while eliminating harmful joins" in err
+
+
+def test_no_timeout_no_deadline():
+    r = runner(EXAMPLE_1)
+    assert r.deadline is None
+    assert {t[0] for t in r.run().relations["q"]} == {"x", "y"}
+
+
+# -- the isomorphism search ---------------------------------------------------------------- #
+
+def _clause(*atoms):
+    pos = [Atom(name, list(terms)) for sign, name, terms in atoms if sign == "+"]
+    neg = [Atom(name, list(terms)) for sign, name, terms in atoms if sign == "-"]
+    return hje._elements(hje.Clause(pos, neg, [], {}))
+
+
+def _plain_isomorphisms(pattern, target):
+    """The search without pruning: same order of elements and of candidates."""
+    by_key = {}
+    for idx, e in enumerate(target):
+        by_key.setdefault(e[0], []).append(idx)
+    order = sorted(range(len(pattern)), key=lambda i: len(by_key.get(pattern[i][0], ())))
+
+    def search(k, theta, used):
+        if k == len(order):
+            yield dict(theta), set(used)
+            return
+        p_key, p_terms = pattern[order[k]][:2]
+        for idx in by_key.get(p_key, ()):
+            if idx in used:
+                continue
+            t, ok = dict(theta), True
+            for a, b in zip(p_terms, target[idx][1]):
+                if isinstance(a, Var) and isinstance(b, Var):
+                    ok = t.setdefault(a.name, b.name) == b.name
+                else:
+                    ok = not isinstance(a, Var) and not isinstance(b, Var) and a.value == b.value
+                if not ok:
+                    break
+            if ok and len(set(t.values())) == len(t):
+                yield from search(k + 1, t, used | {idx})
+
+    yield from search(0, {}, frozenset())
+
+
+def _random_atoms(rng, count, names):
+    atoms = []
+    for _ in range(count):
+        sign, name, arity = rng.choice([("+", "p", 2), ("+", "p", 2), ("+", "q", 1),
+                                        ("+", "r", 3), ("-", "p", 2)])
+        terms = [Var(rng.choice(names)) if rng.random() < 0.8 else Const(rng.choice("ab"))
+                 for _ in range(arity)]
+        atoms.append((sign, name, terms))
+    return atoms
+
+
+def test_isomorphisms_same_as_a_plain_search():
+    rng = random.Random(7)
+    found = 0
+    for _ in range(3000):
+        pattern = _clause(*_random_atoms(rng, rng.randint(1, 4), ["X", "Y", "Z", "W"]))
+        target = _clause(*_random_atoms(rng, rng.randint(1, 7), ["A", "B", "C", "D", "E"]))
+        expected = list(_plain_isomorphisms(pattern, target))
+        assert list(hje._isomorphisms(pattern, target)) == expected
+        found += bool(expected)
+    assert found > 100                       # the cases are not all failures
+
+
+def test_failing_search_is_cut_early():
+    # seven interchangeable atoms, and one that fits nowhere once they are placed
+    pattern = _clause(*[("+", "p", [Var("X"), Var("Y%d" % i)]) for i in range(7)],
+                      ("+", "q", [Var("Y0"), Var("Z")]))
+    target = _clause(*[("+", "p", [Var("A"), Var("B%d" % i)]) for i in range(8)],
+                     *[("+", "q", [Var("C%d" % i), Var("D%d" % i)]) for i in range(10)])
+    budget = [10 ** 9]
+    assert list(hje._isomorphisms(pattern, target, budget)) == []
+    assert 10 ** 9 - budget[0] <= 8         # the plain search tries 8! arrangements
+
+
+def test_isomorphisms_budget():
+    pattern = _clause(*[("+", "p", [Var("X"), Var("Y%d" % i)]) for i in range(3)])
+    target = _clause(*[("+", "p", [Var("A"), Var("B%d" % i)]) for i in range(3)])
+    assert len(list(hje._isomorphisms(pattern, target, [100]))) == 6
+    with pytest.raises(hje.Unsupported, match="matching steps"):
+        list(hje._isomorphisms(pattern, target, [4]))
+
+
+@pytest.mark.parametrize("atom, shape", [
+    (("+", "p", [Var("X"), Var("Y"), Var("X")]), (("+", "p", 3), (0, 1, 0))),
+    (("+", "p", [Var("A"), Var("B"), Var("A")]), (("+", "p", 3), (0, 1, 0))),
+    (("+", "p", [Var("X"), Var("X"), Var("Y")]), (("+", "p", 3), (0, 0, 1))),
+    (("-", "p", [Const("c"), Var("X")]), (("-", "p", 2), (None, 0))),
+])
+def test_shape(atom, shape):
+    assert hje._shape(_clause(atom)[0]) == shape
 
 
 # -- explain --hje ---------------------------------------------------------------------- #

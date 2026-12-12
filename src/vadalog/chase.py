@@ -170,7 +170,7 @@ def _condition_vars(cond):
 # --------------------------------------------------------------------------- #
 
 class Chase:
-    def __init__(self, program, info, libs, options=None, reorder=True):
+    def __init__(self, program, info, libs, options=None, reorder=True, deadline=None):
         self.reorder = reorder
         self.program = program
         self.info = info
@@ -184,7 +184,7 @@ class Chase:
         self.plans = {}
         self.groups = None           # constraints sharing one join
         self.stats = {"rounds": 0, "activations": 0, "facts": 0, "suppressed": 0}
-        self._deadline = None
+        self._deadline = deadline    # time.monotonic(); else set by run() from --timeout
         self._iso = not self.options.no_iso_check
         self.truncated = None        # why a bounded chase stopped early, if it did
 
@@ -205,7 +205,7 @@ class Chase:
     # -- driver ------------------------------------------------------------- #
 
     def run(self):
-        if self.options.timeout:
+        if self.options.timeout and self._deadline is None:
             self._deadline = time.monotonic() + self.options.timeout
         try:
             for stratum in self.info.strata:
