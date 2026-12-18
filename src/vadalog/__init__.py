@@ -3,7 +3,7 @@
 See SPECIFICATION.md for the language and engine specification.
 """
 
-__version__ = "0.7.1"
+__version__ = "0.7.2"
 
 from .chase import Options              # noqa: E402,F401
 from .errors import VadalogError        # noqa: E402,F401
