@@ -180,6 +180,7 @@ class Chase:
         self.equalities = Equalities()
         self.aggregation = AggregationTable()
         self.skolem = {}
+        self.triggers = {}           # (rule, frontier) -> nulls, for replayed rules
         self.plans = {}
         self.groups = None           # constraints sharing one join
         self.stats = {"rounds": 0, "activations": 0, "facts": 0, "suppressed": 0}
@@ -402,7 +403,8 @@ class Chase:
                               self._monotonic_sink, rule)
             for cond in rule.assignments:
                 bindings[cond.var] = evaluate(cond.expr, ctx)
-        for cond in self.plan_for(rule).postfilters:
+        plan = self.plan_for(rule)
+        for cond in plan.postfilters:
             if not self._filter_holds(cond, bindings, rule):
                 return ()
 
@@ -415,7 +417,10 @@ class Chase:
             self.equalities.equate(bindings[a], bindings[b], rule)
             return ()
 
-        nulls = {v: fresh_null() for v in rule.existential_vars}
+        if plan.atoms:
+            nulls = {v: fresh_null() for v in rule.existential_vars}
+        else:
+            nulls = self._replayed_nulls(rule, bindings)
         out = []
         for atom in rule.head:
             values = []
@@ -428,6 +433,29 @@ class Chase:
                     values.append(nulls[term.name])
             out.append((atom.name, tuple(values)))
         return out
+
+    def _replayed_nulls(self, rule, bindings):
+        """The nulls for a trigger that the chase evaluates on every pass.
+
+        Semi-naive evaluation meets each body match once, so fresh nulls per
+        activation are one set of nulls per trigger.  A rule without body atoms
+        and a stratified aggregate are evaluated again on every pass instead,
+        and meet the same trigger again.  When every head atom is subject to
+        the isomorphism check, the check drops the copy, as it always has.
+        Otherwise the trigger gets back the nulls it was given the first time,
+        or every pass would derive a new fact and the chase would never end.
+        Such a trigger is told apart by the values its head takes from the body.
+        """
+        if not rule.existential_vars or all(
+                self._iso and atom.name in self.info.recursive for atom in rule.head):
+            return {v: fresh_null() for v in rule.existential_vars}
+        key = (id(rule),) + tuple_key(tuple(bindings[t.name] for atom in rule.head
+                                            for t in atom.terms
+                                            if not isinstance(t, Const) and t.name in bindings))
+        nulls = self.triggers.get(key)
+        if nulls is None:
+            nulls = self.triggers[key] = {v: fresh_null() for v in rule.existential_vars}
+        return nulls
 
     def _monotonic_sink(self, agg, ctx):
         if agg.op in NONMONOTONIC_AGGS:
@@ -479,7 +507,7 @@ class Chase:
             if any(not self._filter_holds(c, bindings, rule)
                    for c in self.plan_for(rule).postfilters):
                 continue
-            nulls = {v: fresh_null() for v in rule.existential_vars}
+            nulls = self._replayed_nulls(rule, bindings)
             for atom in rule.head:
                 values = []
                 for term in atom.terms:

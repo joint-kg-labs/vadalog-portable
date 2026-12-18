@@ -115,6 +115,15 @@ def test_egd_binds_a_null_to_a_constant():
     """, 'q(1,7).')
 
 
+def test_egd_binds_the_null_of_a_rule_without_body_atoms():
+    assert_answers("""
+        q(7).
+        p(Z) :- X = 1.
+        Z = V :- p(Z), q(V).
+        @output("p").
+    """, 'p(7).', max_rounds=50)
+
+
 def test_egd_on_two_constants_fails():
     with pytest.raises(UnificationFailure):
         run("""

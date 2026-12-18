@@ -87,6 +87,68 @@ def test_stratified_count():
     """, 'h(1,2). h(2,3).')
 
 
+def test_stratified_aggregate_with_existential_head():
+    """One null per group: re-evaluating the group must not invent another."""
+    assert_answers("""
+        e(1,2).
+        e(1,3).
+        n(X,C,Z) :- e(X,Y), C = count(Y).
+        @output("n").
+    """, 'n(1,2,z1).', max_rounds=50)
+
+
+def test_stratified_aggregate_with_existential_head_has_a_null_per_group():
+    assert_answers("""
+        e(1,2).
+        e(1,3).
+        e(2,5).
+        n(X,C,Z) :- e(X,Y), C = count(Y).
+        @output("n").
+    """, 'n(1,2,z1). n(2,1,z2).', max_rounds=50)
+
+
+def test_stratified_aggregate_with_existential_head_keeps_true_and_1_groups_apart():
+    assert_answers("""
+        e(#T,1).
+        e(1,2).
+        n(X,C,Z) :- e(X,Y), C = count(Y).
+        @output("n").
+    """, 'n(#T,1,z1). n(1,1,z2).', max_rounds=50)
+
+
+def test_stratified_aggregate_existential_feeds_a_later_rule():
+    assert_answers("""
+        e(1,2).
+        e(1,3).
+        n(X,C,Z) :- e(X,Y), C = sum(Y).
+        m(X,Z) :- n(X,C,Z).
+        @output("n").
+        @output("m").
+    """, 'n(1,5,z1). m(1,z1).', max_rounds=50)
+
+
+def test_stratified_aggregate_with_existential_head_into_a_recursive_predicate():
+    assert_answers("""
+        e(1,2).
+        e(1,3).
+        n(X,C,Z) :- e(X,Y), C = count(Y).
+        n(X,C,Z) :- n(X,C,W).
+        @output("n").
+    """, 'n(1,2,z1).', max_rounds=50)
+
+
+def test_monotonic_aggregate_with_existential_head():
+    """Each activation is its own trigger, so each running value has its null."""
+    assert_answers("""
+        e(1,2).
+        e(1,3).
+        n(X,C,Z) :- e(X,Y), C = mcount(Y).
+        s(X,C,Z) :- e(X,Y), C = msum(Y).
+        @output("n").
+        @output("s").
+    """, 'n(1,1,z1). n(1,2,z2). s(1,2,z3). s(1,5,z4).', max_rounds=50)
+
+
 def test_msum_then_max():
     assert_answers("""
         b(1,2).
