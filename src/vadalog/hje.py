@@ -77,11 +77,12 @@ them literally would change the meaning of the program.  Each is marked
 """
 
 import itertools
+import time
 
 from . import analysis as ana
 from .ast import (Annotation, Atom, Condition, EBinary, ECall, EConst, ESkolem,
                   EUnary, EVar, EAgg, Literal, Rule, TGD, EGD, Var)
-from .errors import StaticError
+from .errors import ResourceExceeded, StaticError
 from .values import values_equal
 
 #: Library alias of the `Dom` test written into the grounding rules.
@@ -92,12 +93,19 @@ MAX_NODES = 4000          # hu-tree nodes per harmful join rule
 MAX_DEPTH = 64            # unfoldings along one branch
 MAX_PASSES = 4            # rewriting passes over the program
 MAX_ISOMORPHISMS = 256    # candidate foldings tried per ancestor
+MAX_MATCH_STEPS = 20_000  # elements tried, over all the foldings of one hu-tree
 MIN_RULE_BUDGET = 200     # rules the rewriting may add, at least ...
 RULE_BUDGET_FACTOR = 4    # ... or this many times the rules of the program
 
 
 class Unsupported(Exception):
     """This harmful join rule cannot be rewritten; it is kept as it is."""
+
+
+def _check_clock(deadline):
+    """`--timeout` covers the rewriting as well as the chase."""
+    if deadline is not None and time.monotonic() > deadline:
+        raise ResourceExceeded("ran out of time (--timeout) while eliminating harmful joins")
 
 
 # --------------------------------------------------------------------------- #
@@ -398,13 +406,16 @@ def _vars_of_rest(rest):
 class TreeBuilder:
     """Back-composition of one harmful join rule (sec. 4.3 of the report)."""
 
-    def __init__(self, rho, var, affected, causes, fresh):
+    def __init__(self, rho, var, affected, causes, fresh, deadline=None):
         self.rho = rho
         self.var = var
         self.affected = affected
         self.causes = causes
         self.fresh = fresh
+        self.deadline = deadline
+        self.budget = [MAX_MATCH_STEPS]
         self.nodes = []
+        self.elements = {}           # node id -> (_elements of its core, count per shape)
 
     # -- entry ----------------------------------------------------------------- #
 
@@ -421,6 +432,7 @@ class TreeBuilder:
         root.kept = keep_root
         stack = [root]
         while stack:
+            _check_clock(self.deadline)
             node = stack.pop()
             if node.parent is not None and self._try_fold(node):
                 node.leaf = True
@@ -567,23 +579,38 @@ class TreeBuilder:
 
         CHOICE (1): the folded atom is d_anc(V), a fresh predicate defined by
         the core of the ancestor, not the ancestor's head."""
+        target = self._elements(node)
         for anc in node.ancestors():
-            fold = self._fold_into(node, anc)
+            _check_clock(self.deadline)
+            fold = self._fold_into(node, target, anc)
             if fold is not None:
                 node.fold = fold
                 anc.kept = True
                 return True
         return False
 
-    def _fold_into(self, node, anc):
-        pattern = _elements(anc.core)
-        target = _elements(node.core)
-        if len(pattern) > len(target):
-            return None
+    def _elements(self, node):
+        """The elements of the core of `node`, and how many there are of each
+        shape; an ancestor is matched against every node below it."""
+        out = self.elements.get(node.id)
+        if out is None:
+            elements = _elements(node.core)
+            counts = {}
+            for e in elements:
+                shape = _shape(e)
+                counts[shape] = counts.get(shape, 0) + 1
+            out = self.elements[node.id] = (elements, counts)
+        return out
+
+    def _fold_into(self, node, target, anc):
+        pattern, needed = self._elements(anc)
+        target, available = target
+        if any(available.get(k, 0) < n for k, n in needed.items()):
+            return None                  # no room for an injective mapping
         root = anc.parent is None
         outside = _vars_of_rest(node.rest)
         outside.update(t.name for t in node.head_args if isinstance(t, Var))
-        for tried, (theta, matched) in enumerate(_isomorphisms(pattern, target)):
+        for tried, (theta, matched) in enumerate(_isomorphisms(pattern, target, self.budget)):
             if tried >= MAX_ISOMORPHISMS:
                 return None
             # CHOICE (1): below the root a definition covers only the matches
@@ -712,23 +739,37 @@ def _rebuild(elements):
     return Clause(pos, neg, conds, skolem)
 
 
-def _isomorphisms(pattern, target):
+def _shape(element):
+    """The kind of an element and the pattern of its terms: which positions
+    hold constants and which hold the same variable.  An injective mapping
+    only sends an element onto one of the same shape."""
+    seen = {}
+    return element[0], tuple(seen.setdefault(t.name, len(seen)) if isinstance(t, Var) else None
+                             for t in element[1])
+
+
+def _isomorphisms(pattern, target, budget=None):
     """Injective variable mappings sending every pattern element onto a
-    distinct target element: yields (theta, matched target indices)."""
-    by_key = {}
+    distinct target element: yields (theta, matched target indices).
+    `budget`, a one-item list, counts down the elements tried; past zero the
+    search raises Unsupported."""
+    by_key, by_shape = {}, {}
     for idx, e in enumerate(target):
         by_key.setdefault(e[0], []).append(idx)
+        by_shape.setdefault(_shape(e), []).append(idx)
     order = sorted(range(len(pattern)), key=lambda i: len(by_key.get(pattern[i][0], ())))
-    if any(not by_key.get(pattern[i][0]) for i in order):
+    options = [by_shape.get(_shape(pattern[i]), ()) for i in order]
+    if not all(options):
         return
 
     def extend(theta, inverse, p_terms, t_terms):
+        if budget is not None:
+            budget[0] -= 1
+            if budget[0] < 0:
+                raise Unsupported("folding the hu-tree takes more than %d matching steps"
+                                  % MAX_MATCH_STEPS)
         added = []
         for a, b in zip(p_terms, t_terms):
-            if isinstance(a, Var) != isinstance(b, Var):
-                for n in added:
-                    del inverse[theta.pop(n)]
-                return None
             if not isinstance(a, Var):
                 if not _same_const(a, b):
                     for n in added:
@@ -750,19 +791,48 @@ def _isomorphisms(pattern, target):
                 return None
         return added
 
+    # Forward checking: once an element is placed, each element still to
+    # place that shares a variable with it must keep a target it fits.  Only
+    # branches without a match are cut, so the matches and their order stay
+    # the same; without it, a failing search tries every arrangement of the
+    # elements placed before the one that fails.
+    later = [[j for j in range(k + 1, len(order)) if pattern[order[j]][2] & pattern[order[k]][2]]
+             for k in range(len(order))]
+
+    def placeable(j, theta, inverse, used):
+        p_terms = pattern[order[j]][1]
+        for idx in options[j]:
+            if idx in used:
+                continue
+            for a, b in zip(p_terms, target[idx][1]):
+                if not isinstance(a, Var):
+                    if not _same_const(a, b):
+                        break
+                    continue
+                seen = theta.get(a.name)
+                if seen is None:
+                    if b.name in inverse:
+                        break
+                elif seen != b.name:
+                    break
+            else:
+                return True
+        return False
+
     def search(k, theta, inverse, used):
         if k == len(order):
             yield dict(theta), set(used)
             return
-        pe = pattern[order[k]]
-        for idx in by_key[pe[0]]:
+        p_terms = pattern[order[k]][1]
+        for idx in options[k]:
             if idx in used:
                 continue
-            added = extend(theta, inverse, pe[1], target[idx][1])
+            added = extend(theta, inverse, p_terms, target[idx][1])
             if added is None:
                 continue
             used.add(idx)
-            yield from search(k + 1, theta, inverse, used)
+            if all(placeable(j, theta, inverse, used) for j in later[k]):
+                yield from search(k + 1, theta, inverse, used)
             used.discard(idx)
             for n in added:
                 del inverse[theta.pop(n)]
@@ -817,8 +887,10 @@ def _reaches(start, constrained):
 # --------------------------------------------------------------------------- #
 
 class Rewriter:
-    def __init__(self, program, info, libs, inputs=(), outputs=(), stratified=True):
+    def __init__(self, program, info, libs, inputs=(), outputs=(), stratified=True,
+                 deadline=None):
         self.program = program
+        self.deadline = deadline
         self.libs = libs
         self.inputs = inputs
         self.outputs = outputs
@@ -848,6 +920,7 @@ class Rewriter:
         current_info = info
         changed = False
         for _pass in range(MAX_PASSES):
+            _check_clock(self.deadline)
             todo = self._todo(current_info)
             if not todo:
                 break
@@ -915,7 +988,8 @@ class Rewriter:
             if isinstance(shape, Unsupported) or join.rule.aggregates:
                 continue
             rho = shape[1]
-            root = TreeBuilder(rho, join.var, info.affected, causes, self.fresh).root()
+            root = TreeBuilder(rho, join.var, info.affected, causes, self.fresh,
+                               self.deadline).root()
             hit = None
             for other, other_root in representatives:
                 theta = _body_isomorphism(other_root, root.core, rho)
@@ -1043,7 +1117,7 @@ class Rewriter:
         if any(var in _cond_vars(c) for c in rho.conditions):
             raise Unsupported("the harmful variable %s is used in a condition" % var)
 
-        builder = TreeBuilder(rho, var, info.affected, causes, self.fresh)
+        builder = TreeBuilder(rho, var, info.affected, causes, self.fresh, self.deadline)
         root = builder.build(keep_root)
         affected = info.affected
         defs = {n.id: self.fresh.pred("%s_hje_d" % rho.head[0].name)
@@ -1298,15 +1372,16 @@ def _dom_alias(libs):
             return alias
 
 
-def rewrite(program, info, libs, inputs=(), outputs=(), stratified=True):
+def rewrite(program, info, libs, inputs=(), outputs=(), stratified=True, deadline=None):
     """Rewrite the harmful joins of `program` away.
 
     Returns (new program or None if nothing changed, Report).  The new program
     shares facts and annotations with `program`, plus the library annotation
     of the `Dom` test, which is also registered in `libs`.  Its rules are
-    analysed once more by the caller.
+    analysed once more by the caller.  Past `deadline` (time.monotonic()), it
+    raises ResourceExceeded.
     """
-    rewriter = Rewriter(program, info, libs, inputs, outputs, stratified)
+    rewriter = Rewriter(program, info, libs, inputs, outputs, stratified, deadline)
     annotation = Annotation("library", [rewriter.alias, DOM_LIBRARY])
     libs.add(annotation)
     try:

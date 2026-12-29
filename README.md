@@ -309,7 +309,7 @@ Useful flags for `run`:
 | `--out DIR` | where CSV output goes |
 | `--format facts\|csv\|json` | output shape (default `facts`) |
 | `--max-facts N` | abort past `N` facts (default 5,000,000) |
-| `--max-rounds N`, `--timeout S` | other guards |
+| `--max-rounds N`, `--timeout S` | other guards; the timeout also covers harmful join elimination |
 | `--strict` | refuse a program whose harmful joins may lose answers |
 | `--no-hje` | do not rewrite harmful joins away before the chase |
 | `--no-iso-check` | keep isomorphic copies of facts: a reference chase, bounded by `--max-rounds` or `--timeout`, that stops with what it has derived |
